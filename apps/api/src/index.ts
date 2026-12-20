@@ -7,6 +7,7 @@ import { closeTodoistTask, syncTodoist } from "./connectors/todoist";
 import { importFidelityCsv } from "./connectors/fidelity";
 import { buildPortfolio, syncPortfolioSnapshot } from "./finance";
 import { createExercise, deleteExercise, listExercises, updateExercise } from "./exercise";
+import { deleteWeight, listWeights, upsertWeight } from "./weight";
 import { createBook, deleteBook, listBooks, updateBook } from "./books";
 import { syncICloud } from "./connectors/icloud";
 import { getWeather } from "./weather";
@@ -66,6 +67,7 @@ import {
   tagToggleInputSchema,
   tagUpdateInputSchema,
   uiSettingsSchema,
+  weightInputSchema,
   type PlaidHealth,
   type SyncMode,
   type SyncProcess,
@@ -800,6 +802,27 @@ app.delete("/api/exercises/:id", async (req, reply) => {
   if (!Number.isInteger(id)) return reply.code(400).send({ error: "invalid exercise id" });
   const deleted = await deleteExercise(db, id);
   if (!deleted) return reply.code(404).send({ error: "exercise not found" });
+  return { deleted: true };
+});
+
+// Weight: manual daily weigh-ins (one per day; posting a date overwrites it).
+app.get("/api/weight", async (_req, reply) => {
+  if (!db) return reply.code(503).send({ error: "database not configured: DATABASE_URL is not set" });
+  return { weights: await listWeights(db) };
+});
+
+app.post("/api/weight", async (req, reply) => {
+  if (!db) return reply.code(503).send({ error: "database not configured: DATABASE_URL is not set" });
+  const input = weightInputSchema.parse(req.body);
+  return upsertWeight(db, input);
+});
+
+app.delete("/api/weight/:date", async (req, reply) => {
+  if (!db) return reply.code(503).send({ error: "database not configured: DATABASE_URL is not set" });
+  const { date } = req.params as { date: string };
+  if (!DATE_PARAM.test(date)) return reply.code(400).send({ error: "invalid date - expected YYYY-MM-DD" });
+  const deleted = await deleteWeight(db, date);
+  if (!deleted) return reply.code(404).send({ error: "no weigh-in on that date" });
   return { deleted: true };
 });
 

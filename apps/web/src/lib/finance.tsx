@@ -153,7 +153,7 @@ export function useMeasuredWidth<T extends HTMLElement>() {
 }
 
 // Round gridline values for a non-zero-baseline value range.
-function rangeTicks(lo: number, hi: number): number[] {
+export function rangeTicks(lo: number, hi: number): number[] {
   const span = hi - lo;
   if (span <= 0) return [lo];
   const pow = 10 ** Math.floor(Math.log10(span / 2));

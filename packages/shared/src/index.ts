@@ -206,6 +206,25 @@ export const exercisesResponseSchema = z.object({
 });
 export type ExercisesResponse = z.infer<typeof exercisesResponseSchema>;
 
+// Weight — manual daily weigh-ins. One value per calendar day (stored as a
+// metrics row), so re-posting a date overwrites that day's entry.
+export const weightInputSchema = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "expected date as YYYY-MM-DD"),
+  weightLbs: z.number().positive().max(1500),
+});
+export type WeightInput = z.infer<typeof weightInputSchema>;
+
+export const weightRowSchema = z.object({
+  date: z.string(),
+  weightLbs: z.number(),
+});
+export type WeightRow = z.infer<typeof weightRowSchema>;
+
+export const weightsResponseSchema = z.object({
+  weights: z.array(weightRowSchema),
+});
+export type WeightsResponse = z.infer<typeof weightsResponseSchema>;
+
 // Reading — manually logged books. `title` and `status` are required; rating
 // is out of 5 in half-star steps; dates are plain YYYY-MM-DD.
 export const BOOK_STATUSES = ["reading", "complete", "queued", "abandoned"] as const;

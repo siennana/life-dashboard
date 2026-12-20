@@ -36,7 +36,12 @@ export const NAV_ITEMS: NavItem[] = [
       { path: "/finance/loans", label: "Loans", implemented: true },
     ],
   },
-  { path: "/exercise", label: "Exercise", implemented: true },
+  {
+    path: "/health",
+    label: "Health",
+    implemented: true,
+    children: [{ path: "/health/exercise", label: "Exercise", implemented: true }],
+  },
   { path: "/reading", label: "Reading", implemented: true },
   { path: "/projects", label: "Projects", implemented: true },
   { path: "/settings", label: "Settings", implemented: true, bottom: true },

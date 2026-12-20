@@ -36,6 +36,9 @@ import type {
   UploadResponse,
   WakatimeResponse,
   WeatherResponse,
+  WeightInput,
+  WeightRow,
+  WeightsResponse,
 } from "@life/shared";
 
 async function errorMessage(res: Response): Promise<string> {
@@ -181,6 +184,13 @@ export const getGithubCommits = () => apiFetch<GithubCommitsResponse>("/api/gith
 export const getExercises = () => apiFetch<ExercisesResponse>("/api/exercises");
 
 export const deleteExercise = (id: number) => apiDelete(`/api/exercises/${id}`);
+
+export const getWeights = () => apiFetch<WeightsResponse>("/api/weight");
+
+// Upsert — posting an already-logged date overwrites that day's weigh-in.
+export const saveWeight = (input: WeightInput) => apiPost<WeightRow>("/api/weight", input);
+
+export const deleteWeight = (date: string) => apiDelete(`/api/weight/${date}`);
 
 export const getBooks = () => apiFetch<BooksResponse>("/api/books");
 

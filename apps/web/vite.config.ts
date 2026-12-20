@@ -12,9 +12,10 @@ export default defineConfig({
     // Any Tailscale MagicDNS name (PC or laptop), plus this machine's bare
     // hostname — MagicDNS search domains let devices use the short name too.
     allowedHosts: [".ts.net", os.hostname().toLowerCase()],
+    // Only /api is proxied — the API's /health healthcheck is NOT, because
+    // /health is the SPA's Health page; hit it on :3001 directly.
     proxy: {
       "/api": "http://localhost:3001",
-      "/health": "http://localhost:3001",
     },
   },
 });
