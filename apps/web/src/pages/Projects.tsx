@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { GithubCommit, GithubRepo, WakatimeSlice } from "@life/shared";
+import type { GithubCommit, GithubRepo, WakatimeResponse, WakatimeSlice } from "@life/shared";
 import { getContributions, getGithubCommits, getGithubRepos, getWakatime } from "../api";
 import { Heatmap } from "../components/Heatmap";
 import { ACCENT, INK_MUTED, TipBox, type Tip } from "../lib/finance";
+import { TAG_HEX } from "../lib/tags";
 import {
   PeriodHeader,
   periodBuckets,
@@ -218,46 +219,92 @@ function WakaBars({ title, slices }: { title: string; slices: WakatimeSlice[] })
   );
 }
 
-// One column per day, or per sub-bucket of a longer window.
-type CodingBar = { key: string; label: string; name: string; seconds: number };
+type CodingDay = WakatimeResponse["days"][number];
+
+// One column per day, or per sub-bucket of a longer window, split by project.
+type CodingBar = {
+  key: string;
+  label: string;
+  name: string;
+  seconds: number;
+  segments: Map<string, number>; // series name -> seconds
+};
+
+// Categorical hues for the stacked coding columns, from the app's tag palette
+// (same set and order as the exercise chart; skips blue — too close to sky).
+const PROJECT_HEXES = [
+  TAG_HEX.sky,
+  TAG_HEX.violet,
+  TAG_HEX.emerald,
+  TAG_HEX.pink,
+  TAG_HEX.amber,
+  TAG_HEX.red,
+];
+const OTHER = "Other";
+
+// Series for the stacked columns: the most-coded projects across the whole
+// stored series each get a fixed hue (ranked all-time, not per window, so a
+// project keeps its color as the period changes); everything else — smaller
+// projects and time the stored split doesn't attribute — folds into "Other".
+function projectSeries(days: CodingDay[]): Map<string, string> {
+  const totals = new Map<string, number>();
+  for (const d of days)
+    for (const p of d.projects) totals.set(p.name, (totals.get(p.name) ?? 0) + p.seconds);
+  const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1]).map(([name]) => name);
+  const colors = new Map<string, string>();
+  ranked.slice(0, PROJECT_HEXES.length).forEach((name, i) => colors.set(name, PROJECT_HEXES[i]!));
+  colors.set(OTHER, TAG_HEX.zinc);
+  return colors;
+}
 
 // The viewed window as coding-time columns: a week or month shows its days,
 // a year its months, "all" its years (the `periodBuckets` split). Days with no
 // stored row count as zero.
-function codingBars(
-  nav: PeriodNav,
-  days: { date: string; seconds: number }[],
-): CodingBar[] {
-  const sum = (b: PeriodBucket) =>
-    days.reduce((a, d) => (d.date >= b.start && d.date <= b.end ? a + d.seconds : a), 0);
+function codingBars(nav: PeriodNav, days: CodingDay[], series: Map<string, string>): CodingBar[] {
+  const bar = (key: string, label: string, name: string, inBar: CodingDay[]): CodingBar => {
+    const segments = new Map<string, number>();
+    let seconds = 0;
+    for (const d of inBar) {
+      seconds += d.seconds;
+      let named = 0;
+      for (const p of d.projects) {
+        named += p.seconds;
+        const k = series.has(p.name) && p.name !== OTHER ? p.name : OTHER;
+        segments.set(k, (segments.get(k) ?? 0) + p.seconds);
+      }
+      // Time beyond the stored top-8 split.
+      if (d.seconds > named) segments.set(OTHER, (segments.get(OTHER) ?? 0) + d.seconds - named);
+    }
+    return { key, label, name, seconds, segments };
+  };
   if (nav.period === "month" && nav.bounds) {
-    const byDate = new Map(days.map((d) => [d.date, d.seconds]));
+    const byDate = new Map(days.map((d) => [d.date, d]));
     const last = Number(nav.bounds.end.slice(8));
     return Array.from({ length: last }, (_, i) => {
       const date = `${nav.bounds!.start.slice(0, 8)}${String(i + 1).padStart(2, "0")}`;
-      return {
-        key: date,
-        label: String(i + 1),
-        name: new Date(`${date}T12:00:00`).toLocaleDateString(undefined, {
+      const d = byDate.get(date);
+      return bar(
+        date,
+        String(i + 1),
+        new Date(`${date}T12:00:00`).toLocaleDateString(undefined, {
           weekday: "short",
           month: "short",
           day: "numeric",
         }),
-        seconds: byDate.get(date) ?? 0,
-      };
+        d ? [d] : [],
+      );
     });
   }
-  return periodBuckets(nav.period, nav.anchor, days.map((d) => d.date)).buckets.map((b) => ({
-    key: b.key,
-    label: b.label,
-    name: b.name,
-    seconds: sum(b),
-  }));
+  return periodBuckets(nav.period, nav.anchor, days.map((d) => d.date)).buckets.map((b) =>
+    bar(b.key, b.label, b.name, days.filter((d) => d.date >= b.start && d.date <= b.end)),
+  );
 }
 
-// Coding-time columns. Zero columns get a 2px stub so "tracked, nothing
-// coded" stays visible.
-function CodingBars({ bars }: { bars: CodingBar[] }) {
+// Coding-time columns stacked by project: one fixed hue per project (color
+// follows the entity), segments bottom-up in series order with a surface gap,
+// cursor tooltip per segment, legend below. Zero columns get a 2px stub so
+// "tracked, nothing coded" stays visible.
+function CodingBars({ bars, series }: { bars: CodingBar[]; series: Map<string, string> }) {
   const [tip, setTip] = useState<Tip>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const W = 640;
@@ -269,50 +316,79 @@ function CodingBars({ bars }: { bars: CodingBar[] }) {
   const max = Math.max(...bars.map((d) => d.seconds), 3600);
   const slot = W / bars.length;
   const barW = Math.min(slot - 4, 34);
+  // Only the series present in this window, in rank order ("Other" last).
+  const shown = [...series.keys()].filter((k) => bars.some((b) => (b.segments.get(k) ?? 0) > 0));
 
-  function showTip(e: React.PointerEvent, d: CodingBar) {
+  function showTip(e: React.PointerEvent, lines: [string, string]) {
     const rect = boxRef.current?.getBoundingClientRect();
     if (!rect) return;
-    setTip({
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
-      lines: [fmtDuration(d.seconds), d.name],
-    });
+    setTip({ x: e.clientX - rect.left, y: e.clientY - rect.top, lines });
   }
 
   return (
-    <div ref={boxRef} className="relative">
-      <TipBox tip={tip} />
-      <svg viewBox={`0 0 ${W} ${H}`} className="mt-3 w-full" role="img" aria-label="Coding time">
-        {bars.map((d, i) => {
-          const h = d.seconds > 0 ? Math.max((d.seconds / max) * plotH, 3) : 2;
-          const x = i * slot + (slot - barW) / 2;
-          return (
-            <g key={d.key}>
-              <rect
-                x={x}
-                y={PAD_T + plotH - h}
-                width={barW}
-                height={h}
-                rx={3}
-                fill={d.seconds > 0 ? ACCENT : "#3f3f46"}
-                onPointerMove={(e) => showTip(e, d)}
-                onPointerLeave={() => setTip(null)}
-              />
-              <text
-                x={i * slot + slot / 2}
-                y={H - 4}
-                textAnchor="middle"
-                fontSize={9}
-                fill={INK_MUTED}
-              >
-                {d.label}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
-    </div>
+    <>
+      <div ref={boxRef} className="relative">
+        <TipBox tip={tip} />
+        <svg viewBox={`0 0 ${W} ${H}`} className="mt-3 w-full" role="img" aria-label="Coding time by project">
+          {bars.map((d, i) => {
+            const x = i * slot + (slot - barW) / 2;
+            let yCursor = PAD_T + plotH;
+            return (
+              <g key={d.key}>
+                {d.seconds <= 0 && (
+                  <rect x={x} y={PAD_T + plotH - 2} width={barW} height={2} rx={1} fill="#3f3f46" />
+                )}
+                {shown.map((k) => {
+                  const secs = d.segments.get(k) ?? 0;
+                  if (secs <= 0) return null;
+                  const h = (secs / max) * plotH;
+                  const yTop = yCursor - h;
+                  yCursor = yTop;
+                  // 1.5px surface gap between segments, kept inside each
+                  // segment's own height so the column total stays to scale.
+                  const drawn = Math.max(h - 1.5, 1);
+                  return (
+                    <rect
+                      key={k}
+                      x={x}
+                      y={yTop + (h - drawn)}
+                      width={barW}
+                      height={drawn}
+                      rx={1.5}
+                      fill={series.get(k)}
+                      onPointerMove={(e) =>
+                        showTip(e, [fmtDuration(secs), `${k} · ${d.name} (${fmtDuration(d.seconds)} total)`])
+                      }
+                      onPointerLeave={() => setTip(null)}
+                    />
+                  );
+                })}
+                <text
+                  x={i * slot + slot / 2}
+                  y={H - 4}
+                  textAnchor="middle"
+                  fontSize={9}
+                  fill={INK_MUTED}
+                >
+                  {d.label}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+      {/* Legend — multi-hue chart, so every series is named. */}
+      {shown.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-400">
+          {shown.map((k) => (
+            <span key={k} className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: series.get(k) }} />
+              {k}
+            </span>
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -326,7 +402,11 @@ function WakatimeCard({ nav }: { nav: PeriodNav }) {
     placeholderData: (prev) => prev, // keep the card steady while stepping periods
   });
   const d = waka.data;
-  const bars = useMemo(() => codingBars(nav, d?.days ?? []), [nav.period, nav.anchor, d?.days]);
+  const series = useMemo(() => projectSeries(d?.days ?? []), [d?.days]);
+  const bars = useMemo(
+    () => codingBars(nav, d?.days ?? [], series),
+    [nav.period, nav.anchor, d?.days, series],
+  );
   const total = bars.reduce((a, b) => a + b.seconds, 0);
 
   return (
@@ -358,7 +438,7 @@ function WakatimeCard({ nav }: { nav: PeriodNav }) {
       )}
       {d && d.days.length > 0 && (
         <>
-          {bars.length > 0 && <CodingBars bars={bars} />}
+          {bars.length > 0 && <CodingBars bars={bars} series={series} />}
           <div className="mt-4 grid gap-6 border-t border-zinc-800 pt-4 sm:grid-cols-2">
             <WakaBars title="Languages" slices={d.languages} />
             <WakaBars title="Projects" slices={d.projects} />

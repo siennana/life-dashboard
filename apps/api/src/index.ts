@@ -13,6 +13,7 @@ import { syncICloud } from "./connectors/icloud";
 import { getWeather } from "./weather";
 import { listPeriodDays, togglePeriodDay } from "./period";
 import { buildGaynessScores } from "./gayness";
+import { buildMoonDays } from "./moon";
 import { getDayLog, getLastUpdated, getLoggedDays, saveDayLog, searchDayLogs } from "./calendarDay";
 import {
   buildDailyCashflow,
@@ -455,7 +456,12 @@ app.get("/api/wakatime", async (req, reply) => {
     .from(metrics)
     .where(and(eq(metrics.source, "wakatime"), eq(metrics.name, "coding_seconds")))
     .orderBy(asc(metrics.date));
-  const days = rows.map((r) => ({ date: r.date, seconds: Number(r.value) }));
+  const days = rows.map((r) => ({
+    date: r.date,
+    seconds: Number(r.value),
+    projects:
+      ((r.payload ?? {}) as { projects?: { name: string; seconds: number }[] }).projects ?? [],
+  }));
 
   const today = new Date().toLocaleDateString("en-CA");
   const weekStart = new Date(Date.now() - 6 * 24 * 60 * 60 * 1000).toLocaleDateString("en-CA");
@@ -780,6 +786,15 @@ app.get("/api/gayness", async (req, reply) => {
   if (!from || !to || !DATE_PARAM.test(from) || !DATE_PARAM.test(to))
     return reply.code(400).send({ error: "invalid range - expected from=YYYY-MM-DD&to=YYYY-MM-DD" });
   return buildGaynessScores(db, from, to, localDay());
+});
+
+// Moon phase per day in [from..to] - pure astronomy (moon.ts), no database.
+// Powers the calendar's moon view.
+app.get("/api/moon", async (req, reply) => {
+  const { from, to } = req.query as { from?: string; to?: string };
+  if (!from || !to || !DATE_PARAM.test(from) || !DATE_PARAM.test(to))
+    return reply.code(400).send({ error: "invalid range - expected from=YYYY-MM-DD&to=YYYY-MM-DD" });
+  return buildMoonDays(from, to);
 });
 
 // Exercise: manually log a workout / list all logged workouts.

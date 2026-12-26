@@ -367,6 +367,36 @@ export const gaynessResponseSchema = z.object({
 });
 export type GaynessResponse = z.infer<typeof gaynessResponseSchema>;
 
+// Moon phase per day (the calendar's moon view). The eight phases in cycle
+// order; even indexes are the principal phases, which are instants and name
+// only the day they fall on.
+export const MOON_PHASES = [
+  "new",
+  "waxing-crescent",
+  "first-quarter",
+  "waxing-gibbous",
+  "full",
+  "waning-gibbous",
+  "last-quarter",
+  "waning-crescent",
+] as const;
+export type MoonPhase = (typeof MOON_PHASES)[number];
+
+export const moonDaySchema = z.object({
+  date: z.string(), // YYYY-MM-DD
+  phase: z.enum(MOON_PHASES),
+  label: z.string(),
+  principal: z.boolean(), // new / first quarter / full / last quarter day
+  elongation: z.number(), // Sun-Moon angle at midday, degrees [0, 360)
+  illumination: z.number(), // lit fraction of the disc, 0..1
+});
+export type MoonDay = z.infer<typeof moonDaySchema>;
+
+export const moonResponseSchema = z.object({
+  days: z.array(moonDaySchema),
+});
+export type MoonResponse = z.infer<typeof moonResponseSchema>;
+
 // Bank spending via Plaid (read-only). Transactions land in `events` (source
 // "plaid"); amounts follow Plaid's sign convention: positive = money out.
 export const plaidExchangeInputSchema = z.object({
@@ -431,7 +461,11 @@ export type WakatimeSlice = z.infer<typeof wakatimeSliceSchema>;
 
 export const wakatimeResponseSchema = z.object({
   configured: z.boolean(), // false = no WAKATIME_API_KEY on this machine
-  days: z.array(z.object({ date: z.string(), seconds: z.number() })), // oldest first
+  // Oldest first. `projects` = that day's stored per-project split (top 8,
+  // so it can sum to less than `seconds`).
+  days: z.array(
+    z.object({ date: z.string(), seconds: z.number(), projects: z.array(wakatimeSliceSchema) }),
+  ),
   todaySeconds: z.number().nullable(),
   weekSeconds: z.number(), // trailing 7 days including today
   languages: z.array(wakatimeSliceSchema), // window aggregate, desc

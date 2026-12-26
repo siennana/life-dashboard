@@ -4,13 +4,14 @@ import {
   getCalendarLastUpdated,
   getCashflow,
   getGayness,
+  getMoon,
   getGithubCommits,
   getLoggedDays,
   getWeather,
   togglePeriodDay,
 } from "../api";
 import { useTags } from "../lib/tags";
-import type { CashflowDay, GaynessDay, Tag } from "@life/shared";
+import type { CashflowDay, GaynessDay, MoonDay, Tag } from "@life/shared";
 import { DayChips, dateKey, useDayData, WEEKDAYS } from "../lib/calendar";
 import {
   BloodDropIcon,
@@ -22,6 +23,7 @@ import {
 } from "../components/icons";
 import { useEventTagMenu } from "../components/EventTagMenu";
 import { GayRainbow } from "../components/GayRainbow";
+import { MoonGlyph } from "../components/MoonGlyph";
 import { quietBtnClass } from "../lib/controls";
 import { weatherEmoji } from "../lib/weather";
 import { usePeriodDays } from "../lib/period";
@@ -79,6 +81,9 @@ const weekdayLabelClass = "text-xs font-medium text-zinc-400";
 // Gay-view cell tooltip: the label plus the receipts ("+1 homebody", ...).
 const gayTitle = (g: GaynessDay) =>
   [g.label, ...g.breakdown.map((b) => `${b.points > 0 ? "+" : ""}${b.points} ${b.rule}`)].join("\n");
+
+// Moon-view cell tooltip: phase name + how much of the disc is lit.
+const moonTitle = (m: MoonDay) => `${m.label}\n${Math.round(m.illumination * 100)}% illuminated`;
 
 // True when a click landed on an interactive control, so container-level
 // "click empty space to collapse" handlers leave it alone.
@@ -383,6 +388,8 @@ type StoredCalendarFilters = {
   cashflowTagsOpen: boolean;
   // Gay view: cells show only the day number + the gayness rainbow/label.
   gayView: boolean;
+  // Moon view: cells show only the day number + the moon's phase.
+  moonView: boolean;
 };
 
 function readStoredFilters(): Partial<StoredCalendarFilters> {
@@ -502,6 +509,10 @@ export function CalendarPage() {
   // Gay view replaces every cell's content with the day's gayness rating —
   // no other data, per spec. Its own toggle button, not a filter checkbox.
   const [gayView, setGayView] = useState(stored.gayView ?? false);
+  // Moon view is the same kind of cells-only view (each day's moon phase);
+  // the two are mutually exclusive.
+  const [moonView, setMoonView] = useState((stored.moonView ?? false) && !stored.gayView);
+  const cellsOnly = gayView || moonView;
   const tagsQuery = useTags();
   const tagList = tagsQuery.data?.tags ?? [];
 
@@ -556,6 +567,7 @@ export function CalendarPage() {
         eventTagsOpen,
         cashflowTagsOpen,
         gayView,
+        moonView,
       } satisfies StoredCalendarFilters),
     );
   }, [
@@ -573,6 +585,7 @@ export function CalendarPage() {
     eventTagsOpen,
     cashflowTagsOpen,
     gayView,
+    moonView,
   ]);
 
   // Commit days for the datalet mark — shares the ["github-commits"] query
@@ -716,6 +729,19 @@ export function CalendarPage() {
     return map;
   }, [gayness.data]);
 
+  // Moon view's phase per day for the same grid, fetched only while it's on.
+  const moon = useQuery({
+    queryKey: ["moon", gridFrom, gridTo],
+    queryFn: () => getMoon(gridFrom, gridTo),
+    enabled: moonView,
+    placeholderData: keepPreviousData,
+  });
+  const moonByDay = useMemo(() => {
+    const map = new Map<string, MoonDay>();
+    for (const d of moon.data?.days ?? []) map.set(d.date, d);
+    return map;
+  }, [moon.data]);
+
   function openSelection(wi: number, a: number, b: number) {
     const keys = weeks[wi].slice(a, b + 1).map(cellKey);
     setExpandedWeek(wi);
@@ -733,8 +759,8 @@ export function CalendarPage() {
     else openDaySingle(wi, key);
   }
   function handleCellClick(wi: number, key: string) {
-    // Gay view is cells-only: no day/week expansion, just rainbows.
-    if (gayView) return;
+    // Gay / moon views are cells-only: no day/week expansion.
+    if (cellsOnly) return;
     if (!suppressClickRef.current) cellClick(wi, key);
   }
 
@@ -749,6 +775,7 @@ export function CalendarPage() {
     setYear(y);
     setMonth(m - 1);
     if (gayView) setGayView(false);
+    if (moonView) setMoonView(false);
     openDaySingle(Math.floor(idx / 7), key);
   }
 
@@ -758,7 +785,7 @@ export function CalendarPage() {
   // cell comes from elementFromPoint (not enter events) because touch pointer
   // events stay captured on the cell where the gesture started.
   function beginDrag(e: React.PointerEvent, wi: number, di: number) {
-    if (gayView) return; // no drag selection either — see handleCellClick
+    if (cellsOnly) return; // no drag selection either — see handleCellClick
     if (dragRef.current) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     const isTouch = e.pointerType !== "mouse";
@@ -1048,7 +1075,7 @@ export function CalendarPage() {
                           cell.inMonth ? "bg-zinc-900" : "bg-zinc-950/60"
                         }`}
                       >
-                        {!gayView && (
+                        {!cellsOnly && (
                           <CornerMarks
                             period={showHealth && periodDays.has(key)}
                             exercise={showExerciseMark && hasExercise(key)}
@@ -1081,6 +1108,27 @@ export function CalendarPage() {
                                   }`}
                                 >
                                   {gd.label}
+                                </span>
+                              </span>
+                            ) : null;
+                          })()
+                        ) : moonView ? (
+                          (() => {
+                            const md = moonByDay.get(key);
+                            return md ? (
+                              <span
+                                title={moonTitle(md)}
+                                className={`flex min-h-0 flex-1 flex-col items-center justify-center gap-0.5 ${
+                                  cell.inMonth ? "" : "opacity-50"
+                                }`}
+                              >
+                                <MoonGlyph elongation={md.elongation} className="h-6 w-6" />
+                                <span
+                                  className={`text-center text-[7px] leading-tight ${
+                                    md.principal ? "font-semibold text-zinc-100" : "text-zinc-400"
+                                  }`}
+                                >
+                                  {md.label}
                                 </span>
                               </span>
                             ) : null;
@@ -1382,6 +1430,7 @@ export function CalendarPage() {
           type="button"
           onClick={() => {
             setGayView((v) => !v);
+            setMoonView(false);
             collapseAll();
           }}
           aria-label={gayView ? "Exit gay view" : "Gay view"}
@@ -1390,6 +1439,22 @@ export function CalendarPage() {
           className={`flex items-center ${quietBtnClass} ${gayView ? "bg-zinc-800" : ""}`}
         >
           <GayRainbow score={5} className={`h-3 w-6 ${gayView ? "" : "opacity-60"}`} />
+        </button>
+        {/* Moon view toggle: same cells-only flip, showing each day's moon
+            phase. Turning one view on turns the other off. */}
+        <button
+          type="button"
+          onClick={() => {
+            setMoonView((v) => !v);
+            setGayView(false);
+            collapseAll();
+          }}
+          aria-label={moonView ? "Exit moon view" : "Moon view"}
+          aria-pressed={moonView}
+          title="Moon view"
+          className={`flex items-center ${quietBtnClass} ${moonView ? "bg-zinc-800" : ""}`}
+        >
+          <MoonGlyph elongation={45} className={`h-4 w-4 ${moonView ? "" : "opacity-60"}`} />
         </button>
         <button
           type="button"
@@ -1568,11 +1633,12 @@ export function CalendarPage() {
                     const isDaySqueezed = isExpanded && expandedDay !== null && !isDayExpanded;
                     const dayNumberClass = dayNum(key, cell.inMonth, isCompressed || isDaySqueezed);
                     // Weather (current-week forecast) then cashflow, right-aligned.
-                    // Gay view hides them — cells carry only the rating.
-                    const rightBadges = !gayView && !isCompressed && !isDaySqueezed && (
+                    // Gay / moon views hide them — cells carry only the glyph.
+                    const rightBadges = !cellsOnly && !isCompressed && !isDaySqueezed && (
                       <span className="flex min-w-0 items-center gap-1.5">{dayBadges(key)}</span>
                     );
                     const gayDay = gayView ? gaynessByDay.get(key) : undefined;
+                    const moonDay = moonView ? moonByDay.get(key) : undefined;
 
                     // The expanded day hosts a form with real inputs (the log
                     // textarea), which can't safely live inside a <button> — so
@@ -1658,8 +1724,8 @@ export function CalendarPage() {
                         }`}
                       >
                         {/* Corner marks hide in compressed/squeezed cells, same
-                            as the weather/cashflow badges — and in gay view. */}
-                        {!gayView && !isCompressed && !isDaySqueezed && (
+                            as the weather/cashflow badges — and in gay / moon view. */}
+                        {!cellsOnly && !isCompressed && !isDaySqueezed && (
                           <CornerMarks
                             period={showHealth && periodDays.has(key)}
                             exercise={showExerciseMark && hasExercise(key)}
@@ -1706,6 +1772,29 @@ export function CalendarPage() {
                                 }`}
                               >
                                 {gayDay.label}
+                              </span>
+                            </span>
+                          )
+                        ) : moonView ? (
+                          // Just the moon: disc drawn from the day's
+                          // elongation, phase name beneath (bold on the day a
+                          // principal phase falls), illumination in the tooltip.
+                          moonDay &&
+                          !isCompressed &&
+                          !isDaySqueezed && (
+                            <span
+                              title={moonTitle(moonDay)}
+                              className={`flex min-h-0 flex-1 flex-col items-center justify-center gap-1 ${
+                                cell.inMonth ? "" : "opacity-50"
+                              }`}
+                            >
+                              <MoonGlyph elongation={moonDay.elongation} className="h-10 w-10" />
+                              <span
+                                className={`px-0.5 text-center text-[10px] leading-tight ${
+                                  moonDay.principal ? "font-bold text-zinc-100" : "text-zinc-400"
+                                }`}
+                              >
+                                {moonDay.label}
                               </span>
                             </span>
                           )
