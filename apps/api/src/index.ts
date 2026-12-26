@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import Fastify from "fastify";
-import { ZodError } from "zod";
+import { z, ZodError } from "zod";
 import { createDb, events, metrics, syncRuns, type Db } from "@life/db";
 import { config } from "./config";
 import { closeTodoistTask, syncTodoist } from "./connectors/todoist";
@@ -443,10 +443,12 @@ app.get("/api/github/commits", async (_req, reply) => {
   };
 });
 
-// WakaTime coding time: the accumulated daily series plus 7-day breakdowns
-// (Projects page). Aggregates come from our stored rows, not the API, so they
-// keep working past WakaTime's free 14-day window.
-app.get("/api/wakatime", async (_req, reply) => {
+// WakaTime coding time: the accumulated daily series plus language/project
+// breakdowns (Projects page). Breakdowns cover ?from&to (inclusive
+// YYYY-MM-DD, either optional); no bounds = the whole stored series.
+// Aggregates come from our stored rows, not the API, so they keep working
+// past WakaTime's free 14-day window.
+app.get("/api/wakatime", async (req, reply) => {
   if (!db) return reply.code(503).send({ error: "database not configured: DATABASE_URL is not set" });
   const rows = await db
     .select({ date: metrics.date, value: metrics.value, payload: metrics.payload })
@@ -458,9 +460,15 @@ app.get("/api/wakatime", async (_req, reply) => {
   const today = new Date().toLocaleDateString("en-CA");
   const weekStart = new Date(Date.now() - 6 * 24 * 60 * 60 * 1000).toLocaleDateString("en-CA");
   const week = rows.filter((r) => r.date >= weekStart);
+  const q = z
+    .object({ from: z.iso.date().optional(), to: z.iso.date().optional() })
+    .parse(req.query);
+  const windowed = rows.filter(
+    (r) => (!q.from || r.date >= q.from) && (!q.to || r.date <= q.to),
+  );
   const aggregate = (key: "languages" | "projects") => {
     const sums = new Map<string, number>();
-    for (const r of week) {
+    for (const r of windowed) {
       const list = ((r.payload ?? {}) as Record<string, { name: string; seconds: number }[]>)[key] ?? [];
       for (const x of list) sums.set(x.name, (sums.get(x.name) ?? 0) + x.seconds);
     }

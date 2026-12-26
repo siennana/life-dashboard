@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { STOCK_ACCOUNTS, type PortfolioResponse, type RiskTier, type StockAccount } from "@life/shared";
 import { getPortfolio, uploadHoldings } from "../api";
@@ -18,6 +18,7 @@ import {
   type Tip,
 } from "../lib/finance";
 import { Stat } from "../components/Stat";
+import { PeriodHeader, usePeriodNav } from "../lib/timeframe";
 
 // Chart color system matches Bank.tsx: portfolio value / sector value are each
 // a single measure, so every chart uses the one accent (slot-1 blue, validated
@@ -372,7 +373,12 @@ function PositionsTable({ positions }: { positions: PortfolioResponse["positions
             border-b, which wouldn't stick with the row */}
         <thead className="sticky top-0 z-10 bg-zinc-900 shadow-[0_1px_0_0_#27272a]">
           <tr className="text-left text-xs uppercase tracking-wide text-zinc-500">
-            <th className="px-3 py-3 font-medium">Symbol</th>
+            {/* Frozen first column: sticks left under horizontal scroll. Needs
+                its own solid bg (cells scroll beneath it); the shadow is its
+                right divider. */}
+            <th className="sticky left-0 bg-zinc-900 px-3 py-3 font-medium shadow-[1px_0_0_0_#27272a]">
+              Symbol
+            </th>
             <th className="px-3 py-3 text-right font-medium">Qty</th>
             <th className="px-3 py-3 text-right font-medium">Price</th>
             <th className="px-3 py-3 text-right font-medium">Today</th>
@@ -396,7 +402,7 @@ function PositionsTable({ positions }: { positions: PortfolioResponse["positions
               symbol (positive + negative CASH sweeps). */}
           {positions.map((p, i) => (
             <tr key={`${p.symbol}-${i}`} className="border-b border-zinc-800/50 last:border-0">
-              <td className="px-3 py-3">
+              <td className="sticky left-0 bg-zinc-950 px-3 py-3 shadow-[1px_0_0_0_#27272a]">
                 <div className="font-medium text-zinc-100">{p.symbol}</div>
                 {p.description && (
                   <div className="max-w-[13rem] truncate text-xs text-zinc-500">{p.description}</div>
@@ -555,6 +561,20 @@ export function Stocks() {
   });
   const positions = portfolio.data?.positions ?? [];
   const history = portfolio.data?.history ?? [];
+  // The period switcher windows the value history — the page's only time
+  // series; totals, positions, sectors and risk are the current snapshot.
+  const nav = usePeriodNav("all");
+  const windowed = useMemo(() => history.filter((h) => nav.inPeriod(h.date)), [history, nav.inPeriod]);
+  // Change across the window, measured from the last snapshot before it (the
+  // prior period's close) when one exists, else from the window's first day.
+  const change = useMemo(() => {
+    const last = windowed[windowed.length - 1];
+    if (!last) return null;
+    const base = history.filter((h) => h.date < windowed[0]!.date).pop() ?? windowed[0]!;
+    if (base.date === last.date) return null;
+    const delta = last.value - base.value;
+    return { delta, pct: base.value > 0 ? (delta / base.value) * 100 : null, from: base.date };
+  }, [history, windowed]);
   const unlinked = account !== "individual" && portfolio.data != null && !portfolio.data.linked;
 
   if (!isStockAccount(accountParam)) {
@@ -623,13 +643,33 @@ export function Stocks() {
           <Card
             title="Portfolio value"
             right={
-              history.length > 0 ? (
-                <span className="text-xs text-zinc-500">daily since {dayLabel(history[0]!.date)}</span>
+              change ? (
+                <span
+                  className={`text-xs ${gainColor(change.delta)}`}
+                  title={`Change in account value since ${dayLabel(change.from)} (includes deposits and withdrawals)`}
+                >
+                  {change.delta >= 0 ? "+" : ""}
+                  {money(change.delta)}
+                  {change.pct != null && ` (${pct(change.pct)})`}
+                </span>
               ) : undefined
             }
           >
             {history.length >= 2 ? (
-              <HistoryChart history={history} />
+              <>
+                <div className="mt-3">
+                  <PeriodHeader nav={nav} />
+                </div>
+                {windowed.length >= 2 ? (
+                  <HistoryChart history={windowed} />
+                ) : (
+                  <p className="mt-3 text-sm text-zinc-500">
+                    {windowed.length === 1
+                      ? `Only one snapshot in ${nav.label} - a line needs at least two days.`
+                      : `No snapshots in ${nav.label} (daily since ${dayLabel(history[0]!.date)}).`}
+                  </p>
+                )}
+              </>
             ) : (
               <p className="mt-3 text-sm text-zinc-500">
                 A value snapshot is recorded once a day — the trend line appears after a few days of

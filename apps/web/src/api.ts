@@ -177,7 +177,12 @@ export const getContributions = () =>
 
 export const getGithubRepos = () => apiFetch<GithubReposResponse>("/api/github/repos");
 
-export const getWakatime = () => apiFetch<WakatimeResponse>("/api/wakatime");
+// `window` = inclusive YYYY-MM-DD bounds for the language/project breakdowns;
+// null = the whole stored series.
+export const getWakatime = (window: { start: string; end: string } | null) =>
+  apiFetch<WakatimeResponse>(
+    window ? `/api/wakatime?from=${window.start}&to=${window.end}` : "/api/wakatime",
+  );
 
 export const getGithubCommits = () => apiFetch<GithubCommitsResponse>("/api/github/commits");
 

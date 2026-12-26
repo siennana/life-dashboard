@@ -1,9 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
-import { useRef, useState } from "react";
-import type { GithubCommit, WakatimeSlice } from "@life/shared";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { GithubCommit, GithubRepo, WakatimeSlice } from "@life/shared";
 import { getContributions, getGithubCommits, getGithubRepos, getWakatime } from "../api";
 import { Heatmap } from "../components/Heatmap";
 import { ACCENT, INK_MUTED, TipBox, type Tip } from "../lib/finance";
+import {
+  PeriodHeader,
+  periodBuckets,
+  usePeriodNav,
+  type PeriodBucket,
+  type PeriodNav,
+} from "../lib/timeframe";
 
 // Seconds -> "3h 24m" / "24m" (coding durations).
 function fmtDuration(seconds: number) {
@@ -14,7 +21,10 @@ function fmtDuration(seconds: number) {
 
 // Projects: the expanded GitHub view. Same generic Heatmap as Home but
 // selectable — clicking a day shows that day's commits (with GitHub links) —
-// plus per-repo commit counts for the past year. Private repos the read:user
+// plus per-repo commit counts and coding time. One period switcher (week /
+// month / year / all) windows the commit list, the repo bars and the
+// coding-time card; the heatmap always shows the trailing year, and clicking
+// one of its days narrows the commit list to that day. Private repos the read:user
 // token can't read are counted in the heatmap but absent from repo/commit
 // detail (see connectors/github.ts).
 
@@ -31,9 +41,24 @@ const commitTime = (iso: string) =>
   new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
 // Single measure (commits per repo) -> single accent hue, SectorBars form.
-function RepoBars() {
+// "All" shows each repo's synced past-year count; a narrower window counts
+// the synced commits whose local day falls inside it.
+function RepoBars({ nav, commits }: { nav: PeriodNav; commits: GithubCommit[] }) {
   const repos = useQuery({ queryKey: ["github-repos"], queryFn: getGithubRepos });
-  const list = repos.data?.repos ?? [];
+  const all = repos.data?.repos ?? [];
+  const list = useMemo((): Pick<GithubRepo, "name" | "url" | "commitsPastYear">[] => {
+    if (nav.period === "all") return all;
+    const counts = new Map<string, number>();
+    for (const c of commits)
+      if (nav.inPeriod(localDay(c.ts))) counts.set(c.repo, (counts.get(c.repo) ?? 0) + 1);
+    return [...counts.entries()]
+      .map(([name, n]) => ({
+        name,
+        url: all.find((r) => r.name === name)?.url ?? `https://github.com/${name}`,
+        commitsPastYear: n,
+      }))
+      .sort((a, b) => b.commitsPastYear - a.commitsPastYear);
+  }, [all, commits, nav.period, nav.inPeriod]);
   const max = Math.max(...list.map((r) => r.commitsPastYear), 1);
 
   return (
@@ -44,7 +69,9 @@ function RepoBars() {
         <h2 className="text-sm font-medium uppercase tracking-wide text-zinc-400">
           Commits by repo
         </h2>
-        <span className="text-xs text-zinc-500">past year</span>
+        <span className="text-xs text-zinc-500">
+          {nav.period === "all" ? "past year" : nav.label}
+        </span>
       </div>
       {repos.isPending && <p className="mt-3 text-zinc-400">Loading…</p>}
       {repos.isError && (
@@ -76,36 +103,68 @@ function RepoBars() {
           </li>
         ))}
         {repos.isSuccess && list.length === 0 && (
-          <li className="text-sm text-zinc-500">No repos synced yet.</li>
+          <li className="text-sm text-zinc-500">
+            {all.length === 0 ? "No repos synced yet." : `No commits in ${nav.label}.`}
+          </li>
         )}
       </ul>
     </section>
   );
 }
 
-function DayCommits({ date, commits }: { date: string; commits: GithubCommit[] }) {
+const shortDay = (date: string) =>
+  new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+
+// Synced commits, newest first: the period window's by default, or a single
+// day's when one is picked on the heatmap (`date`; `onClear` returns to the
+// window). Window rows lead with the day, single-day rows with just the time.
+function CommitList({
+  date,
+  windowLabel,
+  commits,
+  onClear,
+}: {
+  date: string | null;
+  windowLabel: string;
+  commits: GithubCommit[];
+  onClear: () => void;
+}) {
   return (
     // Same fixed height as the repo card; the commit list scrolls inside.
     <section className="flex h-80 flex-col rounded-xl border border-zinc-800 bg-zinc-900 p-5">
-      <div className="flex shrink-0 items-baseline justify-between">
-        <h2 className="text-sm font-medium uppercase tracking-wide text-zinc-400">
-          {headerDate(date)}
+      <div className="flex shrink-0 items-baseline justify-between gap-3">
+        <h2 className="truncate text-sm font-medium uppercase tracking-wide text-zinc-400">
+          {date ? headerDate(date) : "Commits"}
         </h2>
-        <span className="text-xs text-zinc-500">
+        <span className="shrink-0 text-xs text-zinc-500">
           {commits.length} commit{commits.length === 1 ? "" : "s"}
+          {date ? (
+            <button
+              type="button"
+              onClick={onClear}
+              className="ml-2 rounded-md px-1.5 py-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+            >
+              show {windowLabel}
+            </button>
+          ) : (
+            ` · ${windowLabel}`
+          )}
         </span>
       </div>
       {commits.length === 0 ? (
         <p className="mt-3 text-sm text-zinc-500">
-          No synced commits this day — contributions can also be PRs, reviews, issues, or commits
-          in repos this token can't read.
+          {date
+            ? "No synced commits this day — contributions can also be PRs, reviews, issues, or commits in repos this token can't read."
+            : `No synced commits in ${windowLabel}.`}
         </p>
       ) : (
         <ul className="mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto">
           {commits.map((c) => (
             <li key={c.sha} className="flex items-baseline gap-3 text-sm">
-              <span className="w-14 shrink-0 text-xs tabular-nums text-zinc-500">
-                {commitTime(c.ts)}
+              <span
+                className={`${date ? "w-16" : "w-36"} shrink-0 whitespace-nowrap text-xs tabular-nums text-zinc-500`}
+              >
+                {date ? commitTime(c.ts) : `${shortDay(localDay(c.ts))} ${commitTime(c.ts)}`}
               </span>
               <div className="min-w-0 flex-1">
                 <a
@@ -130,7 +189,7 @@ function DayCommits({ date, commits }: { date: string; commits: GithubCommit[] }
   );
 }
 
-// 7-day breakdown bars (languages or projects) — single measure, one accent.
+// Window breakdown bars (languages or projects) — single measure, one accent.
 function WakaBars({ title, slices }: { title: string; slices: WakatimeSlice[] }) {
   const max = Math.max(...slices.map((s) => s.seconds), 1);
   return (
@@ -148,23 +207,57 @@ function WakaBars({ title, slices }: { title: string; slices: WakatimeSlice[] })
                 style={{ width: `${(s.seconds / max) * 100}%`, background: ACCENT }}
               />
             </span>
-            <span className="w-16 shrink-0 text-right tabular-nums text-zinc-100">
+            <span className="w-20 shrink-0 whitespace-nowrap text-right tabular-nums text-zinc-100">
               {fmtDuration(s.seconds)}
             </span>
           </li>
         ))}
-        {slices.length === 0 && <li className="text-sm text-zinc-500">Nothing in the last 7 days.</li>}
+        {slices.length === 0 && <li className="text-sm text-zinc-500">Nothing in this period.</li>}
       </ul>
     </div>
   );
 }
 
-// Daily coding-time columns for the trailing two weeks — a year heatmap was
-// mostly empty cells while the series is young (WakaTime free only feeds 14
-// days at a time; our DB accumulates them). Swap back to <Heatmap> once
-// enough history exists to be worth a year view. Zero days get a 2px stub so
-// "tracked, nothing coded" stays visible.
-function CodingBars({ days }: { days: { date: string; seconds: number }[] }) {
+// One column per day, or per sub-bucket of a longer window.
+type CodingBar = { key: string; label: string; name: string; seconds: number };
+
+// The viewed window as coding-time columns: a week or month shows its days,
+// a year its months, "all" its years (the `periodBuckets` split). Days with no
+// stored row count as zero.
+function codingBars(
+  nav: PeriodNav,
+  days: { date: string; seconds: number }[],
+): CodingBar[] {
+  const sum = (b: PeriodBucket) =>
+    days.reduce((a, d) => (d.date >= b.start && d.date <= b.end ? a + d.seconds : a), 0);
+  if (nav.period === "month" && nav.bounds) {
+    const byDate = new Map(days.map((d) => [d.date, d.seconds]));
+    const last = Number(nav.bounds.end.slice(8));
+    return Array.from({ length: last }, (_, i) => {
+      const date = `${nav.bounds!.start.slice(0, 8)}${String(i + 1).padStart(2, "0")}`;
+      return {
+        key: date,
+        label: String(i + 1),
+        name: new Date(`${date}T12:00:00`).toLocaleDateString(undefined, {
+          weekday: "short",
+          month: "short",
+          day: "numeric",
+        }),
+        seconds: byDate.get(date) ?? 0,
+      };
+    });
+  }
+  return periodBuckets(nav.period, nav.anchor, days.map((d) => d.date)).buckets.map((b) => ({
+    key: b.key,
+    label: b.label,
+    name: b.name,
+    seconds: sum(b),
+  }));
+}
+
+// Coding-time columns. Zero columns get a 2px stub so "tracked, nothing
+// coded" stays visible.
+function CodingBars({ bars }: { bars: CodingBar[] }) {
   const [tip, setTip] = useState<Tip>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const W = 640;
@@ -173,39 +266,29 @@ function CodingBars({ days }: { days: { date: string; seconds: number }[] }) {
   const PAD_B = 16;
   const plotH = H - PAD_T - PAD_B;
   // Floor the scale at 1h so a lone 5-minute day doesn't render as a skyline.
-  const max = Math.max(...days.map((d) => d.seconds), 3600);
-  const slot = W / days.length;
+  const max = Math.max(...bars.map((d) => d.seconds), 3600);
+  const slot = W / bars.length;
   const barW = Math.min(slot - 4, 34);
 
-  const dow = (date: string) =>
-    new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "narrow" });
-
-  function showTip(e: React.PointerEvent, d: { date: string; seconds: number }) {
+  function showTip(e: React.PointerEvent, d: CodingBar) {
     const rect = boxRef.current?.getBoundingClientRect();
     if (!rect) return;
     setTip({
       x: e.clientX - rect.left,
       y: e.clientY - rect.top,
-      lines: [
-        fmtDuration(d.seconds),
-        new Date(`${d.date}T12:00:00`).toLocaleDateString(undefined, {
-          weekday: "short",
-          month: "short",
-          day: "numeric",
-        }),
-      ],
+      lines: [fmtDuration(d.seconds), d.name],
     });
   }
 
   return (
     <div ref={boxRef} className="relative">
       <TipBox tip={tip} />
-      <svg viewBox={`0 0 ${W} ${H}`} className="mt-3 w-full" role="img" aria-label="Daily coding time">
-        {days.map((d, i) => {
+      <svg viewBox={`0 0 ${W} ${H}`} className="mt-3 w-full" role="img" aria-label="Coding time">
+        {bars.map((d, i) => {
           const h = d.seconds > 0 ? Math.max((d.seconds / max) * plotH, 3) : 2;
           const x = i * slot + (slot - barW) / 2;
           return (
-            <g key={d.date}>
+            <g key={d.key}>
               <rect
                 x={x}
                 y={PAD_T + plotH - h}
@@ -223,7 +306,7 @@ function CodingBars({ days }: { days: { date: string; seconds: number }[] }) {
                 fontSize={9}
                 fill={INK_MUTED}
               >
-                {dow(d.date)}
+                {d.label}
               </text>
             </g>
           );
@@ -233,11 +316,18 @@ function CodingBars({ days }: { days: { date: string; seconds: number }[] }) {
   );
 }
 
-// Coding time from WakaTime: daily columns for the last two weeks (the DB
-// keeps what the free API window forgets) + 7-day language/project bars.
-function WakatimeCard() {
-  const waka = useQuery({ queryKey: ["wakatime"], queryFn: getWakatime });
+// Coding time from WakaTime over the viewed window (the DB keeps what the
+// free API window forgets): columns + language/project bars. The breakdowns
+// are aggregated server-side, so the query is keyed on the window.
+function WakatimeCard({ nav }: { nav: PeriodNav }) {
+  const waka = useQuery({
+    queryKey: ["wakatime", nav.bounds?.start ?? null, nav.bounds?.end ?? null],
+    queryFn: () => getWakatime(nav.bounds),
+    placeholderData: (prev) => prev, // keep the card steady while stepping periods
+  });
   const d = waka.data;
+  const bars = useMemo(() => codingBars(nav, d?.days ?? []), [nav.period, nav.anchor, d?.days]);
+  const total = bars.reduce((a, b) => a + b.seconds, 0);
 
   return (
     <section className="rounded-xl border border-zinc-800 bg-zinc-900 p-5">
@@ -246,7 +336,7 @@ function WakatimeCard() {
         {d && d.days.length > 0 && (
           <span className="text-xs text-zinc-500">
             {d.todaySeconds != null ? `today ${fmtDuration(d.todaySeconds)} · ` : ""}
-            last 7 days {fmtDuration(d.weekSeconds)}
+            {nav.label} {fmtDuration(total)}
           </span>
         )}
       </div>
@@ -268,10 +358,10 @@ function WakatimeCard() {
       )}
       {d && d.days.length > 0 && (
         <>
-          <CodingBars days={d.days.slice(-14)} />
+          {bars.length > 0 && <CodingBars bars={bars} />}
           <div className="mt-4 grid gap-6 border-t border-zinc-800 pt-4 sm:grid-cols-2">
-            <WakaBars title="Languages · 7 days" slices={d.languages} />
-            <WakaBars title="Projects · 7 days" slices={d.projects} />
+            <WakaBars title="Languages" slices={d.languages} />
+            <WakaBars title="Projects" slices={d.projects} />
           </div>
         </>
       )}
@@ -285,11 +375,22 @@ export function Projects() {
     queryFn: getContributions,
   });
   const commits = useQuery({ queryKey: ["github-commits"], queryFn: getGithubCommits });
-  const [selected, setSelected] = useState<string>(() => new Date().toLocaleDateString("en-CA"));
+  // A heatmap day narrows the commit list to that day; null = the period
+  // window. Clicking the picked day again, or moving the window, clears it.
+  const [selected, setSelected] = useState<string | null>(null);
+  const nav = usePeriodNav();
+  useEffect(() => setSelected(null), [nav.period, nav.anchor]);
 
   const days = contributions.data?.days ?? [];
   const total = days.reduce((a, d) => a + d.count, 0);
-  const dayCommits = (commits.data?.commits ?? []).filter((c) => localDay(c.ts) === selected);
+  const allCommits = commits.data?.commits ?? [];
+  const listed = useMemo(
+    () =>
+      allCommits.filter((c) =>
+        selected ? localDay(c.ts) === selected : nav.inPeriod(localDay(c.ts)),
+      ),
+    [allCommits, selected, nav.inPeriod],
+  );
 
   return (
     <div className="flex flex-col gap-3">
@@ -320,17 +421,24 @@ export function Projects() {
             days={days.map((d) => ({ date: d.date, value: d.count }))}
             formatValue={(v) => `${v} contribution${v === 1 ? "" : "s"}`}
             selectedDate={selected}
-            onSelectDay={setSelected}
+            onSelectDay={(d) => setSelected((cur) => (cur === d ? null : d))}
           />
         )}
       </section>
 
+      {/* Everything below follows the period switcher; the heatmap above
+          stays on the trailing year. */}
+      <PeriodHeader nav={nav} />
       <div className="grid gap-3 lg:grid-cols-2">
-        <DayCommits date={selected} commits={dayCommits} />
-        <RepoBars />
+        <CommitList
+          date={selected}
+          windowLabel={nav.label}
+          commits={listed}
+          onClear={() => setSelected(null)}
+        />
+        <RepoBars nav={nav} commits={allCommits} />
       </div>
-
-      <WakatimeCard />
+      <WakatimeCard nav={nav} />
     </div>
   );
 }

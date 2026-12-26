@@ -422,7 +422,7 @@ export type GithubCommitsResponse = z.infer<typeof githubCommitsResponseSchema>;
 
 // WakaTime coding time (Projects page). `days` is the full accumulated
 // series (the DB outlives WakaTime's free 14-day API window); breakdowns are
-// aggregated server-side over the trailing 7 days.
+// aggregated server-side over the requested window (default: the whole series).
 export const wakatimeSliceSchema = z.object({
   name: z.string(),
   seconds: z.number(),
@@ -434,8 +434,8 @@ export const wakatimeResponseSchema = z.object({
   days: z.array(z.object({ date: z.string(), seconds: z.number() })), // oldest first
   todaySeconds: z.number().nullable(),
   weekSeconds: z.number(), // trailing 7 days including today
-  languages: z.array(wakatimeSliceSchema), // 7-day aggregate, desc
-  projects: z.array(wakatimeSliceSchema), // 7-day aggregate, desc
+  languages: z.array(wakatimeSliceSchema), // window aggregate, desc
+  projects: z.array(wakatimeSliceSchema), // window aggregate, desc
 });
 export type WakatimeResponse = z.infer<typeof wakatimeResponseSchema>;
 
