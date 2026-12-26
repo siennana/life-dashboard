@@ -262,13 +262,16 @@ export const booksResponseSchema = z.object({
 });
 export type BooksResponse = z.infer<typeof booksResponseSchema>;
 
-// Calendar — events pulled read-only from iCloud (CalDAV). Times are ISO
-// strings; all-day events carry allDay=true. `externalId` is the stable
-// CalDAV handle (uid, or uid:occurrenceISO for a recurring instance) that
-// event tags key on; `tags` are the user labels applied to this occurrence.
+// Calendar — events pulled read-only from iCloud (CalDAV) plus local events
+// created in the dashboard (`local: true` — the only editable ones). Times
+// are ISO strings; all-day events carry allDay=true. `externalId` is the
+// stable handle event tags key on (CalDAV uid, or uid:occurrenceISO for a
+// recurring instance; a UUID for local events); `tags` are the user labels
+// applied to this occurrence.
 export const calendarEventSchema = z.object({
   id: z.number(),
   externalId: z.string(),
+  local: z.boolean(),
   title: z.string(),
   start: z.string(),
   end: z.string().nullable(),
@@ -283,6 +286,25 @@ export const calendarEventsResponseSchema = z.object({
   events: z.array(calendarEventSchema),
 });
 export type CalendarEventsResponse = z.infer<typeof calendarEventsResponseSchema>;
+
+// Create/edit a local calendar event. `start`/`end` are absolute instants
+// (the client converts its local wall time), `end` exclusive. An all-day
+// event sends local midnight of its first day as `start`, and as `end` the
+// local midnight after its last day (omitted for a single day). Events may
+// span several days.
+export const calendarEventInputSchema = z
+  .object({
+    title: z.string().trim().min(1).max(300),
+    allDay: z.boolean(),
+    start: z.iso.datetime({ offset: true }),
+    end: z.iso.datetime({ offset: true }).nullish(),
+    location: z.string().trim().max(300).optional(),
+  })
+  .refine((e) => !e.end || new Date(e.end) > new Date(e.start), {
+    message: "end must be after start",
+    path: ["end"],
+  });
+export type CalendarEventInput = z.infer<typeof calendarEventInputSchema>;
 
 // Weather — live read from Open-Meteo (no key). `code` is a WMO weather code;
 // the API sends an ASCII label, the web app maps the code to an emoji. Temps

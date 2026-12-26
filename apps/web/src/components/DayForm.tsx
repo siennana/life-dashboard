@@ -147,12 +147,14 @@ export function DayForm({
   hiddenCalendars,
   hiddenEventTags,
   onEventContextMenu,
+  onAddEvent,
 }: {
   date: string;
   showExercise?: boolean;
   hiddenCalendars?: ReadonlySet<string>;
   hiddenEventTags?: ReadonlySet<number>;
   onEventContextMenu?: (e: React.MouseEvent, event: CalendarEvent) => void;
+  onAddEvent?: (date: string) => void;
 }) {
   return (
     <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 md:grid-cols-2">
@@ -169,6 +171,7 @@ export function DayForm({
           hiddenCalendars={hiddenCalendars}
           hiddenEventTags={hiddenEventTags}
           onEventContextMenu={onEventContextMenu}
+          onAddEvent={onAddEvent}
         />
       </div>
     </div>

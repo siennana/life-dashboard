@@ -1,4 +1,4 @@
-import { and, eq, gte, lte, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { calendarDays, events, metrics, tagRules, tags, type Db } from "@life/db";
 import { GAYNESS_LABELS, type GaynessDay, type GaynessResponse } from "@life/shared";
 import { loadTxs, merchantKeyOf } from "./spending";
@@ -112,7 +112,8 @@ export async function buildGaynessScores(
         .from(events)
         .where(
           and(
-            eq(events.source, "calendar"),
+            // iCloud events and local (manual) ones alike.
+            inArray(events.source, ["calendar", "manual"]),
             eq(events.type, "calendar-event"),
             gte(events.startTs, fromTs),
             lte(events.startTs, endTs),

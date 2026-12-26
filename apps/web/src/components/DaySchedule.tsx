@@ -11,6 +11,7 @@ export function DaySchedule({
   hiddenCalendars,
   hiddenEventTags,
   onEventContextMenu,
+  onAddEvent,
 }: {
   date: string;
   showLabel?: boolean;
@@ -18,13 +19,26 @@ export function DaySchedule({
   hiddenCalendars?: ReadonlySet<string>;
   hiddenEventTags?: ReadonlySet<number>;
   onEventContextMenu?: (e: React.MouseEvent, event: CalendarEvent) => void;
+  // Opens the host's new-event dialog for this day; omit to hide the button.
+  onAddEvent?: (date: string) => void;
 }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {showLabel && (
-        <span className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">
-          Schedule
-        </span>
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">
+            Schedule
+          </span>
+          {onAddEvent && (
+            <button
+              type="button"
+              onClick={() => onAddEvent(date)}
+              className="rounded px-1.5 text-[11px] font-medium text-emerald-400 hover:bg-zinc-800 hover:text-emerald-300"
+            >
+              + Event
+            </button>
+          )}
+        </div>
       )}
       <ScheduleTimeline
         dates={[date]}

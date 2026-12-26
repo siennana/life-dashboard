@@ -4,6 +4,7 @@ import type {
   BookRow,
   BooksResponse,
   CalendarDayLog,
+  CalendarEventInput,
   CalendarEventsResponse,
   CalendarLastUpdated,
   CashflowResponse,
@@ -203,6 +204,25 @@ export const getBooks = () => apiFetch<BooksResponse>("/api/books");
 export const deleteBook = (id: number) => apiDelete(`/api/books/${id}`);
 
 export const getCalendarEvents = () => apiFetch<CalendarEventsResponse>("/api/calendar/events");
+
+// Local calendar events (stored in the dashboard, never written to iCloud).
+export const createCalendarEvent = (input: CalendarEventInput) =>
+  apiPost<{ id: number }>("/api/calendar/events", input);
+
+export async function updateCalendarEvent(id: number, input: CalendarEventInput) {
+  const res = await fetch(`/api/calendar/events/${id}`, {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${import.meta.env.VITE_API_TOKEN}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw new Error(await errorMessage(res));
+  return res.json() as Promise<{ id: number }>;
+}
+
+export const deleteCalendarEvent = (id: number) => apiDelete(`/api/calendar/events/${id}`);
 
 export const getWeather = (force = false) =>
   apiFetch<WeatherResponse>(`/api/weather${force ? "?force=true" : ""}`);

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CalendarEvent, ExerciseRow } from "@life/shared";
 import { getCalendarEvents, getExercises } from "../api";
-import { dateKey, eventHoverTitle } from "../lib/calendar";
+import { eventDays, eventHoverTitle } from "../lib/calendar";
 import { durationLabel } from "../lib/duration";
 
 // The one scrollable 24-hour timeline used by BOTH the expanded-day schedule
@@ -79,24 +79,31 @@ function buildSchedule(
   for (const d of dates) map.set(d, { pinned: [], blocks: [] });
 
   for (const e of events) {
-    const dt = new Date(e.start);
-    const day = map.get(dateKey(dt.getFullYear(), dt.getMonth(), dt.getDate()));
-    if (!day) continue;
-    if (e.allDay) {
-      day.pinned.push({ key: `cal-${e.id}`, kind: "event", label: e.title, title: eventHoverTitle(e), event: e });
-    } else {
-      const start = new Date(e.start);
-      const startMin = start.getHours() * 60 + start.getMinutes();
-      const end = e.end ? new Date(e.end) : new Date(start.getTime() + 30 * 60_000);
-      let endMin = end.getHours() * 60 + end.getMinutes();
-      // Clamp to same-day and guarantee a visible minimum block.
+    const start = new Date(e.start);
+    const end = e.end ? new Date(e.end) : new Date(start.getTime() + 30 * 60_000);
+    // A multi-day event appears in every column it covers, clipped to that
+    // day: a block for the part of the day it occupies, or a pinned mark when
+    // it fills the whole day (all-day events, and the middle days of a timed
+    // one).
+    for (const key of eventDays(e)) {
+      const day = map.get(key);
+      if (!day) continue;
+      const dayStart = new Date(`${key}T00:00:00`).getTime();
+      const startMin = Math.max((start.getTime() - dayStart) / 60_000, 0);
+      let endMin = Math.min((end.getTime() - dayStart) / 60_000, 24 * 60);
+      if (e.allDay || (startMin === 0 && endMin === 24 * 60)) {
+        day.pinned.push({ key: `cal-${e.id}`, kind: "event", label: e.title, title: eventHoverTitle(e), event: e });
+        continue;
+      }
+      // Guarantee a visible minimum block.
       if (endMin <= startMin) endMin = Math.min(startMin + 30, 24 * 60);
       day.blocks.push({
         key: `cal-${e.id}`,
         kind: "event",
         startMin,
         endMin,
-        timeText: clockLabel(start),
+        // Continuation days lead with when it ends instead of when it began.
+        timeText: startMin > 0 || start.getTime() === dayStart ? clockLabel(start) : `until ${clockLabel(end)}`,
         label: e.title,
         title: eventHoverTitle(e),
         event: e,

@@ -17,9 +17,43 @@ export const dateKey = (y: number, m: number, d: number) =>
 export const chipLabel = (e: ExerciseRow) =>
   e.totalTime != null ? `${durationLabel(e.totalTime)} ${e.type}` : e.type;
 
-// "9:30 AM Dentist" for timed events, just the title for all-day ones.
-export const eventLabel = (e: CalendarEvent) =>
-  e.allDay
+const localKey = (d: Date) => dateKey(d.getFullYear(), d.getMonth(), d.getDate());
+
+// Every local calendar day an event covers, first to last. `end` is exclusive
+// (an all-day event ends at the midnight after its last day; a timed event
+// ending exactly at midnight doesn't reach into the next day), and a missing
+// end means the start day only.
+export function eventDays(e: CalendarEvent): string[] {
+  const start = new Date(e.start);
+  const days = [localKey(start)];
+  if (!e.end) return days;
+  const last = localKey(new Date(new Date(e.end).getTime() - 1));
+  const d = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+  // Capped so a malformed end can't spin out thousands of days.
+  for (let i = 0; i < 366 && days[days.length - 1]! < last; i++) {
+    d.setDate(d.getDate() + 1);
+    days.push(localKey(d));
+  }
+  return days;
+}
+
+// The days an event gets a month-grid chip on: every day it covers, except
+// that a timed event shorter than 24h (a late night running past midnight)
+// stays on its start day — the schedule timeline still shows its tail.
+export function eventChipDays(e: CalendarEvent): string[] {
+  const days = eventDays(e);
+  const short =
+    !e.allDay &&
+    e.end != null &&
+    new Date(e.end).getTime() - new Date(e.start).getTime() < 24 * 3600_000;
+  return short ? days.slice(0, 1) : days;
+}
+
+// "9:30 AM Dentist" for a timed event on its start day; just the title for
+// all-day events and for the later days of a multi-day one (`day` = the cell
+// being labelled; omit for the start day).
+export const eventLabel = (e: CalendarEvent, day?: string) =>
+  e.allDay || (day != null && day !== localKey(new Date(e.start)))
     ? e.title
     : `${new Date(e.start).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} ${e.title}`;
 
@@ -37,8 +71,7 @@ export function useCalendarEventsOn(date: string) {
     const allDay: CalendarEvent[] = [];
     const timed: CalendarEvent[] = [];
     for (const e of events.data?.events ?? []) {
-      const d = new Date(e.start);
-      if (dateKey(d.getFullYear(), d.getMonth(), d.getDate()) !== date) continue;
+      if (!eventDays(e).includes(date)) continue;
       (e.allDay ? allDay : timed).push(e);
     }
     timed.sort((a, b) => a.start.localeCompare(b.start));
@@ -62,15 +95,16 @@ export function useDayData() {
     return map;
   }, [exercises.data]);
 
-  // iCloud events per local day; the API returns them start-ordered.
+  // Events per local day (a multi-day event lands on each day it covers);
+  // the API returns them start-ordered.
   const eventsByDay = useMemo(() => {
     const map = new Map<string, CalendarEvent[]>();
     for (const e of calEvents.data?.events ?? []) {
-      const d = new Date(e.start);
-      const key = dateKey(d.getFullYear(), d.getMonth(), d.getDate());
-      const list = map.get(key) ?? [];
-      list.push(e);
-      map.set(key, list);
+      for (const key of eventChipDays(e)) {
+        const list = map.get(key) ?? [];
+        list.push(e);
+        map.set(key, list);
+      }
     }
     return map;
   }, [calEvents.data]);
@@ -82,10 +116,14 @@ export function useDayData() {
 // `onEventContextMenu` (Calendar page only) opens the event tag menu on
 // right-click; event chips show a hashtag mark per applied tag.
 export function DayChips({
+  date,
   dayEvents,
   entries,
   onEventContextMenu,
 }: {
+  // The day these chips sit on — lets a multi-day event drop its start time
+  // on the days after the first.
+  date?: string;
   dayEvents: CalendarEvent[];
   entries: ExerciseRow[];
   onEventContextMenu?: (e: React.MouseEvent, event: CalendarEvent) => void;
@@ -100,7 +138,7 @@ export function DayChips({
           onContextMenu={onEventContextMenu ? (ev) => onEventContextMenu(ev, e) : undefined}
           className="flex items-center gap-1 rounded bg-violet-500/15 px-1.5 py-0.5 text-xs text-violet-300 ring-1 ring-inset ring-violet-500/30"
         >
-          <span className="min-w-0 flex-1 truncate">{eventLabel(e)}</span>
+          <span className="min-w-0 flex-1 truncate">{eventLabel(e, date)}</span>
           {e.tags.length > 0 && <TagMarks tags={e.tags} />}
         </div>
       ))}

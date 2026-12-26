@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import Fastify from "fastify";
 import { z, ZodError } from "zod";
 import { createDb, events, metrics, syncRuns, type Db } from "@life/db";
@@ -14,6 +14,7 @@ import { getWeather } from "./weather";
 import { listPeriodDays, togglePeriodDay } from "./period";
 import { buildGaynessScores } from "./gayness";
 import { buildMoonDays } from "./moon";
+import { createLocalEvent, deleteLocalEvent, updateLocalEvent } from "./localEvents";
 import { getDayLog, getLastUpdated, getLoggedDays, saveDayLog, searchDayLogs } from "./calendarDay";
 import {
   buildDailyCashflow,
@@ -52,6 +53,7 @@ import {
 } from "./tags";
 import {
   bookInputSchema,
+  calendarEventInputSchema,
   exerciseInputSchema,
   loanAssignInputSchema,
   loanInputSchema,
@@ -702,7 +704,9 @@ app.get("/api/calendar/events", async (_req, reply) => {
     db
       .select()
       .from(events)
-      .where(and(eq(events.source, "calendar"), eq(events.type, "calendar-event")))
+      .where(
+        and(inArray(events.source, ["calendar", "manual"]), eq(events.type, "calendar-event")),
+      )
       .orderBy(asc(events.startTs)),
     eventTagsByExternalId(db),
   ]);
@@ -712,6 +716,7 @@ app.get("/api/calendar/events", async (_req, reply) => {
       return {
         id: r.id,
         externalId: r.externalId,
+        local: r.source === "manual",
         title: r.title ?? "(untitled)",
         start: r.startTs.toISOString(),
         end: r.endTs?.toISOString() ?? null,
@@ -722,6 +727,31 @@ app.get("/api/calendar/events", async (_req, reply) => {
       };
     }),
   };
+});
+
+// Local calendar events: created/edited/deleted in the dashboard, stored as
+// manual rows (localEvents.ts). Synced iCloud events stay read-only - the
+// :id routes 404 for them.
+app.post("/api/calendar/events", async (req, reply) => {
+  if (!db) return reply.code(503).send({ error: "database not configured: DATABASE_URL is not set" });
+  return createLocalEvent(db, calendarEventInputSchema.parse(req.body));
+});
+
+app.put("/api/calendar/events/:id", async (req, reply) => {
+  if (!db) return reply.code(503).send({ error: "database not configured: DATABASE_URL is not set" });
+  const id = Number((req.params as { id: string }).id);
+  if (!Number.isInteger(id)) return reply.code(400).send({ error: "invalid event id" });
+  const row = await updateLocalEvent(db, id, calendarEventInputSchema.parse(req.body));
+  if (!row) return reply.code(404).send({ error: "local event not found" });
+  return row;
+});
+
+app.delete("/api/calendar/events/:id", async (req, reply) => {
+  if (!db) return reply.code(503).send({ error: "database not configured: DATABASE_URL is not set" });
+  const id = Number((req.params as { id: string }).id);
+  if (!Number.isInteger(id)) return reply.code(400).send({ error: "invalid event id" });
+  if (!(await deleteLocalEvent(db, id))) return reply.code(404).send({ error: "local event not found" });
+  return { deleted: true };
 });
 
 const DATE_PARAM = /^\d{4}-\d{2}-\d{2}$/;

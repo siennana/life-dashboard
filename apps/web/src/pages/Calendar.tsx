@@ -24,6 +24,7 @@ import {
 import { useEventTagMenu } from "../components/EventTagMenu";
 import { GayRainbow } from "../components/GayRainbow";
 import { MoonGlyph } from "../components/MoonGlyph";
+import { useEventEditor } from "../components/EventEditor";
 import { quietBtnClass } from "../lib/controls";
 import { weatherEmoji } from "../lib/weather";
 import { usePeriodDays } from "../lib/period";
@@ -660,7 +661,10 @@ export function CalendarPage() {
 
   // Right-click menu on a calendar event (chips + schedule blocks): the Tags
   // checklist. Event right-clicks stopPropagation so the day menu stays out.
-  const { openEventMenu, eventTagMenu, eventMenuOpen } = useEventTagMenu();
+  // Local events are created from the expanded day's "+ Event" button and
+  // edited from that same right-click menu (its "Edit event" entry).
+  const { openNewEvent, openEditEvent, eventEditor, eventEditorOpen } = useEventEditor();
+  const { openEventMenu, eventTagMenu, eventMenuOpen } = useEventTagMenu(openEditEvent);
 
   // Right-click context menu for toggling a day as menstruating.
   const [menu, setMenu] = useState<{ x: number; y: number; date: string } | null>(null);
@@ -686,14 +690,14 @@ export function CalendarPage() {
   useEffect(() => {
     if (isMobile || expandedWeek === null) return;
     const onDown = (e: PointerEvent) => {
-      if (menu || eventMenuOpen) return;
+      if (menu || eventMenuOpen || eventEditorOpen) return;
       if (gridRef.current?.contains(e.target as Node)) return;
       if (searchRef.current?.contains(e.target as Node)) return;
       collapseAll();
     };
     document.addEventListener("pointerdown", onDown);
     return () => document.removeEventListener("pointerdown", onDown);
-  }, [isMobile, expandedWeek, menu, eventMenuOpen]);
+  }, [isMobile, expandedWeek, menu, eventMenuOpen, eventEditorOpen]);
 
   function openContextMenu(e: React.MouseEvent, date: string) {
     e.preventDefault();
@@ -1229,6 +1233,7 @@ export function CalendarPage() {
                 hiddenCalendars={hiddenCalendars}
                 hiddenEventTags={hiddenEventTags}
                 onEventContextMenu={openEventMenu}
+                onAddEvent={openNewEvent}
               />
             </div>
           )}
@@ -1697,6 +1702,7 @@ export function CalendarPage() {
                             hiddenCalendars={hiddenCalendars}
                             hiddenEventTags={hiddenEventTags}
                             onEventContextMenu={openEventMenu}
+                            onAddEvent={openNewEvent}
                           />
                         </div>
                       );
@@ -1801,6 +1807,7 @@ export function CalendarPage() {
                         ) : (
                           <>
                             <DayChips
+                              date={key}
                               dayEvents={dayEvents}
                               entries={entries}
                               onEventContextMenu={openEventMenu}
@@ -1855,6 +1862,7 @@ export function CalendarPage() {
         </>
       )}
       {eventTagMenu}
+      {eventEditor}
     </>
   );
 }

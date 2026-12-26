@@ -61,7 +61,7 @@ export function WeekCalendar() {
               >
                 {d.day}
               </span>
-              <DayChips dayEvents={eventsByDay.get(d.key) ?? []} entries={byDay.get(d.key) ?? []} />
+              <DayChips date={d.key} dayEvents={eventsByDay.get(d.key) ?? []} entries={byDay.get(d.key) ?? []} />
             </div>
           ))}
         </div>

@@ -8,6 +8,8 @@ import { TAG_DOT_CLASSES, useTags } from "../lib/tags";
 // menu's Tags section: a checkbox per tag, checking applies the tag to this
 // one event (keyed on its CalDAV externalId — per occurrence, not per
 // series). The menu stays open so several tags can be toggled in a row.
+// Local events (created in the dashboard) also get an "Edit event" entry,
+// handed to the host's `onEdit`; synced iCloud events are read-only.
 //
 // Hosts use the useEventTagMenu() hook: spread `openEventMenu` onto whatever
 // renders events (chips, schedule blocks) and render `eventTagMenu` once.
@@ -16,7 +18,7 @@ type MenuState = { event: CalendarEvent; x: number; y: number };
 
 const MENU_W = 208; // w-52
 
-export function useEventTagMenu() {
+export function useEventTagMenu(onEdit?: (event: CalendarEvent) => void) {
   const [menu, setMenu] = useState<MenuState | null>(null);
 
   function openEventMenu(e: React.MouseEvent, event: CalendarEvent) {
@@ -30,11 +32,21 @@ export function useEventTagMenu() {
     });
   }
 
-  const eventTagMenu = menu ? <EventTagMenu menu={menu} onClose={() => setMenu(null)} /> : null;
+  const eventTagMenu = menu ? (
+    <EventTagMenu menu={menu} onEdit={onEdit} onClose={() => setMenu(null)} />
+  ) : null;
   return { openEventMenu, eventTagMenu, eventMenuOpen: menu !== null };
 }
 
-function EventTagMenu({ menu, onClose }: { menu: MenuState; onClose: () => void }) {
+function EventTagMenu({
+  menu,
+  onEdit,
+  onClose,
+}: {
+  menu: MenuState;
+  onEdit?: (event: CalendarEvent) => void;
+  onClose: () => void;
+}) {
   const tagsQuery = useTags();
   const queryClient = useQueryClient();
   // Checked state reads the live query (not the captured event), so the boxes
@@ -72,6 +84,18 @@ function EventTagMenu({ menu, onClose }: { menu: MenuState; onClose: () => void 
         <div className="truncate px-2 pb-1 pt-0.5 text-xs text-zinc-400" title={menu.event.title}>
           {menu.event.title}
         </div>
+        {live.local && onEdit && (
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onEdit(live);
+            }}
+            className="flex w-full items-center border-t border-zinc-700/60 px-2 py-1.5 text-left text-sm text-zinc-200 hover:bg-zinc-700/60"
+          >
+            Edit event
+          </button>
+        )}
         <div className="border-t border-zinc-700/60 px-2 pt-1.5 text-[10px] font-medium uppercase tracking-wide text-zinc-500">
           Tags
         </div>
