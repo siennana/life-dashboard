@@ -5,7 +5,14 @@ import { addBook, deleteBook, getBooks, updateBook } from "../api";
 import { SlideDown } from "../components/SlideDown";
 import { Stat } from "../components/Stat";
 import { ACCENT, GRID, INK_MUTED, TipBox, useMeasuredWidth, type Tip } from "../lib/finance";
-import { PeriodHeader, periodBuckets, usePeriodNav, type PeriodBucket } from "../lib/timeframe";
+import {
+  PeriodHeader,
+  localToday,
+  periodBuckets,
+  usePeriodNav,
+  type PeriodBucket,
+  type PeriodNav,
+} from "../lib/timeframe";
 import { useInlineEdit } from "../lib/useInlineEdit";
 
 // 0.5 .. 5 in half-star steps for the rating dropdown.
@@ -360,11 +367,33 @@ function BooksChart({ buckets }: { buckets: ChartBucket[] }) {
   );
 }
 
+// True when a book's reading span overlaps the viewed window. The span runs
+// from dateStarted (or dateCompleted when there's no start) to dateCompleted
+// (or today while still open), so the current read shows in every period
+// it's been active, and a finished book in each period it was being read.
+// Books with no dates at all (queued, undated imports) have no place in time
+// and stay visible in every period.
+function bookInWindow(b: BookRow, bounds: { start: string; end: string } | null, today: string) {
+  if (!bounds) return true;
+  const start = b.dateStarted ?? b.dateCompleted;
+  if (!start) return true;
+  const end = b.dateCompleted ?? today;
+  return start <= bounds.end && end >= bounds.start;
+}
+
 // Books completed in the viewed week / month / year, from the already-loaded
-// list (no extra fetch). Defaults to year — a month is usually 0–2 books.
+// list (no extra fetch). `nav` is owned by the page (defaults to year — a
+// month is usually 0–2 books) so the table below filters to the same window.
 // `action` lands in the control row right of the period toggle.
-function ReadingStats({ rows, action }: { rows: BookRow[]; action?: React.ReactNode }) {
-  const nav = usePeriodNav("year");
+function ReadingStats({
+  rows,
+  nav,
+  action,
+}: {
+  rows: BookRow[];
+  nav: PeriodNav;
+  action?: React.ReactNode;
+}) {
 
   const completions = useMemo(
     () =>
@@ -412,6 +441,12 @@ function ReadingStats({ rows, action }: { rows: BookRow[]; action?: React.ReactN
 export function Reading() {
   const books = useQuery({ queryKey: ["books"], queryFn: getBooks });
   const rows = books.data?.books ?? [];
+  const nav = usePeriodNav("year");
+  const today = localToday();
+  const visible = useMemo(
+    () => rows.filter((b) => bookInWindow(b, nav.bounds, today)),
+    [rows, nav.bounds, today],
+  );
   const { editing, closing, open: openEdit, close: closeEdit } = useInlineEdit<BookRow>();
   const [formOpen, setFormOpen] = useState(false);
 
@@ -422,6 +457,7 @@ export function Reading() {
     <div className="flex flex-col md:h-[calc(100dvh-5rem)]">
       <ReadingStats
         rows={rows}
+        nav={nav}
         action={
           !formOpen && (
             <button
@@ -445,8 +481,11 @@ export function Reading() {
         {books.isSuccess && rows.length === 0 && (
           <p className="text-zinc-400">No books logged yet — add your first above.</p>
         )}
+        {rows.length > 0 && visible.length === 0 && (
+          <p className="text-zinc-400">No books in {nav.label}.</p>
+        )}
 
-        {rows.length > 0 && (
+        {visible.length > 0 && (
           // max-h-full (not flex-1) so a short list keeps a snug border while
           // a long one caps at the leftover height and scrolls internally.
           <div className="max-h-full overflow-x-auto overflow-y-auto rounded-xl border border-zinc-800">
@@ -464,7 +503,7 @@ export function Reading() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((b) => {
+                {visible.map((b) => {
                   const isEditing = editing?.id === b.id;
                   return (
                     <Fragment key={b.id}>

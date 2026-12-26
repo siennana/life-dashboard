@@ -104,7 +104,7 @@ function TipBox({ tip }: { tip: Tip }) {
   );
 }
 
-// --- Monthly trend: columns, selected month in accent, others gray. ---------
+// --- Monthly spend: columns, selected month in accent, others gray. ---------
 // Clicking a column selects that month for the whole page (the chart doubles
 // as the month filter). Selected column carries a direct label; y ticks carry
 // the rest; hover tooltip on every column.
@@ -1525,12 +1525,12 @@ export function Bank() {
       </div>
 
       <div className="grid gap-3 lg:grid-cols-2">
-        <Card title="Monthly trend" right={<span className="text-xs text-zinc-500">click a bar to jump</span>}>
+        <Card title="Monthly spend" right={<span className="text-xs text-zinc-500">click a bar to jump</span>}>
           <TrendChart trend={d.trend} selected={d.month} onSelect={(m) => setMonth(m)} />
         </Card>
 
         <Card
-          title="Through the month"
+          title="Cumulative spend"
           right={d.summary.projected != null ? <span className="text-xs text-zinc-500">projected {money(d.summary.projected)}</span> : undefined}
         >
           <DailyChart daily={d.daily} month={d.month} />

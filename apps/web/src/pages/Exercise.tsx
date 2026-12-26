@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   EXERCISE_TYPES,
   type ExerciseInput,
@@ -363,6 +363,8 @@ export function Exercise() {
   const rows = exercises.data?.exercises ?? [];
   const [formOpen, setFormOpen] = useState(false);
   const nav = usePeriodNav();
+  // The table shows only the viewed period's workouts (same window as the stats).
+  const visible = useMemo(() => rows.filter((r) => nav.inPeriod(r.date)), [rows, nav.inPeriod]);
   const { editing, closing, open: openEdit, close: closeEdit } = useInlineEdit<ExerciseRow>();
 
   return (
@@ -394,8 +396,11 @@ export function Exercise() {
         {exercises.isSuccess && rows.length === 0 && (
           <p className="text-zinc-400">No workouts logged yet — add your first above.</p>
         )}
+        {rows.length > 0 && visible.length === 0 && (
+          <p className="text-zinc-400">No workouts in {nav.label}.</p>
+        )}
 
-        {rows.length > 0 && (
+        {visible.length > 0 && (
           // max-h-full (not flex-1) so a short list keeps a snug border while
           // a long one caps at the leftover height and scrolls internally.
           <div className="max-h-full overflow-x-auto overflow-y-auto rounded-xl border border-zinc-800">
@@ -413,7 +418,7 @@ export function Exercise() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => {
+                {visible.map((r) => {
                   const isEditing = editing?.id === r.id;
                   return (
                     <Fragment key={r.id}>

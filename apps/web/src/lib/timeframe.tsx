@@ -130,6 +130,21 @@ export function usePeriodNav(initial: Period = "month") {
     return ymd(d);
   }, [today, period, offset]);
 
+  // The viewed window as inclusive YYYY-MM-DD bounds; null for "all" (no
+  // window). Lets consumers test date *ranges* (a book's reading span)
+  // against the period, where `inPeriod` only tests a single date.
+  const bounds = useMemo((): { start: string; end: string } | null => {
+    if (period === "all") return null;
+    if (period === "week") return weekBounds(anchor);
+    if (period === "month") {
+      const y = Number(anchor.slice(0, 4));
+      const m = Number(anchor.slice(5, 7));
+      return { start: `${anchor.slice(0, 7)}-01`, end: ymd(new Date(y, m, 0)) };
+    }
+    const yr = anchor.slice(0, 4);
+    return { start: `${yr}-01-01`, end: `${yr}-12-31` };
+  }, [period, anchor]);
+
   // Stable per (period, anchor) so consumers can key useMemo on it.
   const inPeriod = useCallback(
     (date: string) => {
@@ -166,7 +181,7 @@ export function usePeriodNav(initial: Period = "month") {
 
   const step = useCallback((delta: number) => setOffset((o) => o + delta), []);
 
-  return { period, anchor, label, inPeriod, setPeriod, step };
+  return { period, anchor, label, bounds, inPeriod, setPeriod, step };
 }
 
 export type PeriodNav = ReturnType<typeof usePeriodNav>;
